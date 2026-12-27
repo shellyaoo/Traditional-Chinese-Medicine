@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,8 +8,10 @@ import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../data/ocr_service.dart';
+import '../../data/offline_asr.dart';
 import '../../data/voice_recognizer.dart';
 import '../../theme.dart';
+import 'sheet_frame.dart';
 
 /// 输入助手：语音转文字 + 图片识字（OCR）。
 /// 识别完成后不会直接写入输入框，而是先弹出确认/编辑面板，
@@ -17,12 +21,16 @@ class InputAssistBar extends StatefulWidget {
     super.key,
     required this.controller,
     this.onInserted,
+    this.floating = false,
   });
 
   final TextEditingController controller;
 
   /// 文字插入后回调（可用于滚动、刷新等）。
   final VoidCallback? onInserted;
+
+  /// 悬浮模式：全屏编辑时显示为悬浮的「语音识别 / 图片识别」按钮。
+  final bool floating;
 
   @override
   State<InputAssistBar> createState() => _InputAssistBarState();
@@ -98,15 +106,16 @@ class _InputAssistBarState extends State<InputAssistBar> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: kPaper,
+      shape: kSheetShape,
       builder: (BuildContext ctx) => const _VoiceInputSheet(),
     );
     if (!mounted) return;
     if (text == null || text.trim().isEmpty) {
-      _setTip('已取消语音输入，原内容未改动');
+      _setTip('已取消');
       return;
     }
     _insertText(text.trim());
-    _setTip('已确认插入语音文字，可继续编辑');
+    _setTip('已插入');
   }
 
   Future<void> _pickAndOcr() async {
@@ -115,6 +124,7 @@ class _InputAssistBarState extends State<InputAssistBar> {
     final ImageSource? source = await showModalBottomSheet<ImageSource>(
       context: context,
       backgroundColor: kPaper,
+      shape: kSheetShape,
       builder: (BuildContext ctx) => SafeArea(
         top: false,
         child: Column(
@@ -125,7 +135,7 @@ class _InputAssistBarState extends State<InputAssistBar> {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  '选择要识别文字的图片',
+                  '图片识字',
                   style: TextStyle(
                     fontFamily: kSerifFamily,
                     fontSize: 16,
@@ -165,7 +175,7 @@ class _InputAssistBarState extends State<InputAssistBar> {
     if (picked == null || !mounted) return;
     setState(() {
       _ocrBusy = true;
-      _tip = '正在识别图片中的文字…';
+      _tip = '正在识别…';
       _tipIsError = false;
     });
     final String recognized;
@@ -180,7 +190,7 @@ class _InputAssistBarState extends State<InputAssistBar> {
     if (!mounted) return;
     if (recognized.isEmpty) {
       setState(() => _ocrBusy = false);
-      _setTip('没有在图片中识别到文字，可换一张清晰的图片再试', error: true);
+      _setTip('未识别到文字', error: true);
       return;
     }
     // 先让用户确认/修改识别结果，确认后才插入
@@ -189,26 +199,48 @@ class _InputAssistBarState extends State<InputAssistBar> {
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: kPaper,
+      shape: kSheetShape,
       builder: (BuildContext ctx) => _DraftReviewSheet(
         title: '图片识字结果',
         icon: Icons.document_scanner_outlined,
         initialText: recognized,
-        hint: '这是从图片中识别到的文字，可直接修改后再确认插入。',
+        hint: '可修改后插入',
       ),
     );
     if (!mounted) return;
     setState(() => _ocrBusy = false);
     if (confirmed == null || confirmed.trim().isEmpty) {
-      _setTip('已取消插入，原内容未改动');
+      _setTip('已取消');
       return;
     }
     final String result = confirmed.trim();
     _insertText(result);
-    _setTip('已确认插入 ${result.replaceAll('\n', '').length} 个字，可继续修改');
+    _setTip('已插入 ${result.replaceAll('\n', '').length} 个字');
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.floating) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: <Widget>[
+          _FloatingAssistButton(
+            icon: Icons.mic_none_outlined,
+            label: '语音识别',
+            busy: false,
+            onTap: _ocrBusy ? null : _startVoice,
+          ),
+          const SizedBox(height: 10),
+          _FloatingAssistButton(
+            icon: Icons.image_outlined,
+            label: _ocrBusy ? '识别中…' : '图片识别',
+            busy: _ocrBusy,
+            onTap: _ocrBusy ? null : _pickAndOcr,
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
@@ -252,6 +284,63 @@ class _InputAssistBarState extends State<InputAssistBar> {
   }
 }
 
+/// 悬浮模式下的识别按钮（语音识别 / 图片识别）。
+class _FloatingAssistButton extends StatelessWidget {
+  const _FloatingAssistButton({
+    required this.icon,
+    required this.label,
+    required this.busy,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool busy;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: kPaper,
+      elevation: 4,
+      shadowColor: const Color(0x55000000),
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (busy)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: kJade,
+                  ),
+                )
+              else
+                Icon(icon, size: 18, color: kJade),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontFamily: kSerifFamily,
+                  fontSize: 13,
+                  color: kInk,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 通用识别结果确认/编辑面板：返回修改后的文字；取消返回 null。
 class _DraftReviewSheet extends StatefulWidget {
   const _DraftReviewSheet({
@@ -271,8 +360,9 @@ class _DraftReviewSheet extends StatefulWidget {
 }
 
 class _DraftReviewSheetState extends State<_DraftReviewSheet> {
-  late final TextEditingController _ctrl =
-      TextEditingController(text: widget.initialText);
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialText,
+  );
 
   @override
   void dispose() {
@@ -288,106 +378,83 @@ class _DraftReviewSheetState extends State<_DraftReviewSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final double keyboard = MediaQuery.of(context).viewInsets.bottom;
     final bool hasText = _ctrl.text.trim().isNotEmpty;
-    return Padding(
-      padding: EdgeInsets.only(bottom: keyboard),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Icon(widget.icon, size: 18, color: kJade),
-                    const SizedBox(width: 6),
-                    Text(
-                      widget.title,
-                      style: const TextStyle(
-                        fontFamily: kSerifFamily,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                        color: kInk,
-                      ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.close, size: 19),
-                      color: kInkSoft,
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
+    return SheetFrame(
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(widget.icon, size: 18, color: kJade),
+              const SizedBox(width: 6),
+              Text(
+                widget.title,
+                style: const TextStyle(
+                  fontFamily: kSerifFamily,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: kInk,
                 ),
-                Text(
-                  widget.hint,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    height: 1.4,
-                    color: kInkSoft,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _ctrl,
-                  minLines: 4,
-                  maxLines: 10,
-                  onChanged: (_) => setState(() {}),
-                  style: const TextStyle(
-                    fontFamily: kSerifFamily,
-                    fontSize: 15,
-                    height: 1.65,
-                    color: kInk,
-                  ),
-                  decoration: InputDecoration(
-                    filled: true,
-                    fillColor: kPaperDeep.withValues(alpha: 0.35),
-                    contentPadding: const EdgeInsets.all(12),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: kPaperDeep),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: kJade, width: 1.2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  '确认后才会插入到批注/笔记，取消不会改动原内容。',
-                  style: TextStyle(fontSize: 11, color: kInkSoft),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: <Widget>[
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('取消'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: kJade,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 11,
-                        ),
-                      ),
-                      onPressed: hasText ? _confirm : null,
-                      icon: const Icon(Icons.check_circle_outline, size: 18),
-                      label: const Text('确认插入'),
-                    ),
-                  ],
-                ),
-              ],
+              ),
+              const Spacer(),
+              IconButton(
+                icon: const Icon(Icons.close, size: 19),
+                color: kInkSoft,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+          Text(
+            widget.hint,
+            style: const TextStyle(fontSize: 12, height: 1.4, color: kInkSoft),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _ctrl,
+            minLines: 3,
+            maxLines: 6,
+            onChanged: (_) => setState(() {}),
+            style: const TextStyle(
+              fontFamily: kSerifFamily,
+              fontSize: 15,
+              height: 1.65,
+              color: kInk,
+            ),
+            decoration: InputDecoration(
+              filled: true,
+              fillColor: kPaperDeep.withValues(alpha: 0.35),
+              contentPadding: const EdgeInsets.all(12),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: kPaperDeep),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: kJade, width: 1.2),
+              ),
             ),
           ),
-        ),
+        ],
+      ),
+      footer: Row(
+        children: <Widget>[
+          const Spacer(),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: kJade,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            ),
+            onPressed: hasText ? _confirm : null,
+            icon: const Icon(Icons.check_circle_outline, size: 18),
+            label: const Text('确认插入'),
+          ),
+        ],
       ),
     );
   }
@@ -413,7 +480,15 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
   bool _systemMode = false;
   bool _intentAvailable = true;
   bool _embeddedStarted = false;
-  String _status = '正在准备语音识别…';
+  bool _sawAnyResult = false;
+  bool _userStopped = false;
+  bool _systemDialogLaunched = false;
+  bool _offlineActive = false;
+  Timer? _zeroResultWatchdog;
+  DateTime? _listenStartedAt;
+  String _status = '正在准备…';
+
+  static const Duration _zeroResultTimeout = Duration(seconds: 15);
 
   @override
   void initState() {
@@ -421,49 +496,163 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
     _initFlow();
   }
 
-  /// 先检测设备能力：
-  /// - 华为/荣耀等机型不调用内嵌 SpeechRecognizer（避免原生兼容闪退），
-  ///   改为唤起输入法键盘语音输入（小艺/讯飞/百度输入法长按空格或点麦克风），
-  ///   同时保留“系统语音弹窗”入口可尝试；
-  /// - 其他没有内嵌识别服务的设备也提供同样的键盘语音/系统弹窗入口。
+  /// 优先使用内置离线语音识别模型（sherpa-onnx 中文流式识别）：
+  /// 不依赖系统语音服务与网络，华为/荣耀等无 GMS 机型也能直接识别。
+  /// 仅当离线模型加载失败时，才回退到系统语音识别链路。
   Future<void> _initFlow() async {
+    if (!mounted) return;
+    setState(() {
+      _starting = true;
+      _listening = false;
+      _error = false;
+      _status = '正在准备…';
+    });
+    try {
+      await OfflineAsr.instance.start(
+        onText: _onOfflineText,
+        onState: _onOfflineState,
+        onError: _onOfflineError,
+      );
+      if (!mounted) {
+        OfflineAsr.instance.cancel();
+        return;
+      }
+      _offlineActive = true;
+      _listenStartedAt = DateTime.now();
+      setState(() {
+        _starting = false;
+        _listening = true;
+        _error = false;
+        _status = '请说话…';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      _offlineActive = false;
+      await _initSystemFlow();
+    }
+  }
+
+  void _onOfflineText(String text) {
+    if (!mounted) return;
+    final String value = text.trim();
+    if (value.isEmpty) return;
+    if (_draftCtrl.text == value) return;
+    _draftCtrl.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+    if (!_listening && !_starting) {
+      setState(() {
+        if (!_error) {
+          _status = '识别完成';
+        }
+      });
+    }
+  }
+
+  void _onOfflineState(bool listening) {
+    if (!mounted) return;
+    if (!listening) {
+      setState(() {
+        _listening = false;
+        _starting = false;
+        _offlineActive = false;
+        if (!_error) {
+          _status = _draftCtrl.text.trim().isEmpty ? '未识别到文字' : '识别完成';
+        }
+      });
+    }
+  }
+
+  void _onOfflineError(String message) {
+    if (!mounted) return;
+    _offlineActive = false;
+    OfflineAsr.instance.cancel();
+    setState(() {
+      _listening = false;
+      _starting = false;
+      _error = true;
+      _status = message;
+    });
+  }
+
+  /// 离线模型不可用时的兜底：系统内嵌语音识别 → 系统语音弹窗 → 键盘语音。
+  Future<void> _initSystemFlow() async {
     Map<dynamic, dynamic>? support;
     try {
-      const MethodChannel channel =
-          MethodChannel('com.zhongyi.tcm_books/speech');
-      support = await channel.invokeMethod<Map<dynamic, dynamic>>('speechSupport');
+      const MethodChannel channel = MethodChannel(
+        'com.zhongyi.tcm_books/speech',
+      );
+      support = await channel.invokeMethod<Map<dynamic, dynamic>>(
+        'speechSupport',
+      );
     } catch (_) {
       support = null;
     }
     if (!mounted) return;
-    final bool preferSystem = support?['preferSystem'] == true;
-    final bool recognizerAvailable = support?['recognizerAvailable'] != false;
-    final bool intentAvailable = support?['intentAvailable'] != false;
-    if (preferSystem || !recognizerAvailable) {
-      setState(() {
-        _systemMode = true;
-        _intentAvailable = intentAvailable;
-        _starting = false;
-        _listening = false;
-        _startAborted = false;
-        _error = false;
-        _status = preferSystem
-            ? (intentAvailable
-                ? '可直接用输入法语音输入（小艺/讯飞等：长按空格或点键盘麦克风），也可点下方按钮调用系统语音弹窗'
-                : '可直接用输入法语音输入：长按键盘空格键或点键盘上的麦克风说话（小艺/讯飞等均支持）')
-            : (intentAvailable
-                ? '请使用键盘语音输入（长按空格键或点键盘麦克风），也可尝试系统语音弹窗'
-                : '请用键盘语音输入（长按空格键或点键盘麦克风），也可以直接输入文字或图片识字');
-      });
-      // 自动聚焦并唤起键盘，方便直接使用输入法自带语音输入
+    _intentAvailable = support?['intentAvailable'] != false;
+    await _start();
+  }
+
+  void _cancelWatchdog() {
+    _zeroResultWatchdog?.cancel();
+    _zeroResultWatchdog = null;
+  }
+
+  /// 内嵌识别进入聆听后，若 [_zeroResultTimeout] 内没收到任何文字，
+  /// 说明系统引擎并未真正工作，自动切到系统语音弹窗，避免重复空等。
+  void _armZeroResultWatchdog() {
+    _cancelWatchdog();
+    _zeroResultWatchdog = Timer(_zeroResultTimeout, () {
+      if (!mounted || _systemMode || !_listening) return;
+      if (_sawAnyResult || _userStopped || _userEdited) return;
+      _enterSystemMode(
+        _zeroResultMessage,
+        launchSystemSpeech: _intentAvailable,
+      );
+    });
+  }
+
+  static const String _zeroResultMessage = '正在切换系统语音…';
+
+  /// 切到系统语音弹窗 / 键盘语音兜底模式。
+  void _enterSystemMode(
+    String status, {
+    bool resetAbort = true,
+    bool launchSystemSpeech = false,
+  }) {
+    if (!mounted) return;
+    _cancelWatchdog();
+    if (_embeddedStarted) {
+      _embeddedStarted = false;
+      VoiceRecognizer.instance.cancelSession();
+    }
+    setState(() {
+      _systemMode = true;
+      _starting = false;
+      _listening = false;
+      _error = false;
+      if (resetAbort) _startAborted = true;
+      _status = status;
+    });
+    if (launchSystemSpeech && !_systemDialogLaunched) {
+      // 直接拉起系统语音输入弹窗：用户点一下语音按钮即可说话，无需再找键盘麦克风
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        Future<void>.delayed(const Duration(milliseconds: 250), () {
-          if (mounted) _focusDraftForImeVoice();
+        Future<void>.delayed(const Duration(milliseconds: 120), () {
+          if (mounted && !_systemDialogLaunched) {
+            _systemDialogLaunched = true;
+            _systemSpeechFallback();
+          }
         });
       });
       return;
     }
-    await _start();
+    // 自动聚焦并唤起键盘，方便直接使用输入法自带语音输入
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(milliseconds: 250), () {
+        if (mounted) _focusDraftForImeVoice();
+      });
+    });
   }
 
   /// 唤起输入法键盘并把焦点放到可编辑框：用户可用小艺/讯飞/百度等输入法的麦克风或长按空格语音转文字。
@@ -479,13 +668,18 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
     if (announce) {
       setState(() {
         _error = false;
-        _status = '已打开键盘：长按空格键或点键盘上的麦克风说话，识别文字会填到上方输入框';
+        _status = '请用键盘语音输入';
       });
     }
   }
 
   @override
   void dispose() {
+    _cancelWatchdog();
+    if (_offlineActive) {
+      _offlineActive = false;
+      OfflineAsr.instance.cancel();
+    }
     // 未使用内嵌识别（如华为键盘语音模式）时不触碰插件，避免无谓的原生调用
     if (_embeddedStarted) {
       VoiceRecognizer.instance.cancelSession();
@@ -497,14 +691,17 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
 
   Future<void> _start() async {
     if (!mounted) return;
+    _cancelWatchdog();
     _embeddedStarted = true;
+    _sawAnyResult = false;
+    _userStopped = false;
     setState(() {
       _starting = true;
       _listening = false;
       _startAborted = false;
       _error = false;
       _userEdited = false;
-      _status = '正在准备语音识别…';
+      _status = '正在准备…';
     });
     try {
       await VoiceRecognizer.instance.startListening(
@@ -517,19 +714,29 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
         if (_starting) setState(() => _starting = false);
         return;
       }
+      _listenStartedAt = DateTime.now();
       setState(() {
         _starting = false;
         _listening = true;
         _error = false;
-        _status = '正在聆听，请说话…';
+        _status = '请说话…';
       });
+      _armZeroResultWatchdog();
     } on VoiceRecognizerException catch (e) {
       if (!mounted) return;
-      if (_startAborted && _error) {
+      // 即使 _onSpeechError 已将 _error 置 true，也要先判断是否应自动降级，
+      // 否则「系统语音服务不可直接调用」会被提前 return 挡在界面上。
+      if (_startAborted && _error && !_isUnavailableError(e)) {
+        _cancelWatchdog();
         if (_starting) setState(() => _starting = false);
         return;
       }
+      if (_isUnavailableError(e)) {
+        _enterSystemMode('正在切换系统语音…', launchSystemSpeech: _intentAvailable);
+        return;
+      }
       _startAborted = true;
+      _cancelWatchdog();
       setState(() {
         _starting = false;
         _listening = false;
@@ -538,20 +745,45 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
       });
     } catch (e) {
       if (!mounted) return;
+      final VoiceRecognizerException ve = VoiceRecognizerException.from(e);
+      if (_isUnavailableError(ve)) {
+        _enterSystemMode('正在切换系统语音…', launchSystemSpeech: _intentAvailable);
+        return;
+      }
       _startAborted = true;
+      _cancelWatchdog();
       setState(() {
         _starting = false;
         _listening = false;
         _error = true;
-        _status = VoiceRecognizerException.from(e).message;
+        _status = ve.message;
       });
     }
+  }
+
+  /// 是否为“本机没有可用系统语音识别服务”类错误（可切键盘语音兜底）；
+  /// 麦克风权限等其他错误仍按原样提示。
+  bool _isUnavailableError(VoiceRecognizerException e) {
+    if (e.message.contains('麦克风权限')) return false;
+    final String code = e.code.toLowerCase();
+    return e.message.contains('不可直接调用') ||
+        e.message.contains('无法启动语音识别') ||
+        e.message.contains('没有响应') ||
+        e.message.contains('不可用') ||
+        code.contains('recognizer') ||
+        code == 'init_failed' ||
+        code == 'listen_failed' ||
+        code == 'no_response' ||
+        code == 'start_error' ||
+        code == 'start_closed';
   }
 
   void _onSpeechResult(SpeechRecognitionResult result) {
     if (!mounted || _userEdited) return;
     final String words = result.recognizedWords.trim();
     if (words.isEmpty) return;
+    _sawAnyResult = true;
+    _cancelWatchdog();
     if (_draftCtrl.text == words) return;
     _draftCtrl.value = TextEditingValue(
       text: words,
@@ -560,25 +792,41 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
     if (!_listening && !_starting) {
       setState(() {
         if (!_error) {
-          _status = '识别完成，可修改文字后确认插入';
+          _status = '识别完成';
         }
       });
     }
   }
 
   void _onSpeechStatus(String status) {
-    if (!mounted) return;
+    if (!mounted || _systemMode) return;
     if (status == stt.SpeechToText.doneStatus ||
         status == stt.SpeechToText.notListeningStatus) {
+      _cancelWatchdog();
       _startAborted = true;
       if (_listening || _starting) {
+        // 刚启动就 0 结果结束且并非用户主动停止 → 视为内嵌识别未工作，降级到备用方式；
+        // 若是正常听了一会儿没说话，则只提示未识别到文字，不强行切换。
+        final bool endedImmediately =
+            _listenStartedAt == null ||
+            DateTime.now().difference(_listenStartedAt!) <
+                const Duration(seconds: 3);
+        if (endedImmediately &&
+            _draftCtrl.text.trim().isEmpty &&
+            !_userStopped &&
+            !_error &&
+            !_sawAnyResult) {
+          _enterSystemMode(
+            _zeroResultMessage,
+            launchSystemSpeech: _intentAvailable,
+          );
+          return;
+        }
         setState(() {
           _listening = false;
           _starting = false;
           if (!_error) {
-            _status = _draftCtrl.text.trim().isEmpty
-                ? '语音输入已结束，未识别到文字，可重新录音'
-                : '识别完成，可修改文字后确认插入';
+            _status = _draftCtrl.text.trim().isEmpty ? '未识别到文字' : '识别完成';
           }
         });
       }
@@ -587,32 +835,56 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
 
   void _onSpeechError(SpeechRecognitionError error) {
     if (!mounted) return;
+    _cancelWatchdog();
     _startAborted = true;
+    final String message = mapVoiceError(error.errorMsg);
+    if (_isUnavailableError(
+      VoiceRecognizerException(error.errorMsg, message),
+    )) {
+      _enterSystemMode('正在切换系统语音…', launchSystemSpeech: _intentAvailable);
+      return;
+    }
     setState(() {
       _listening = false;
       _starting = false;
       _error = true;
-      _status = mapVoiceError(error.errorMsg);
+      _status = message;
     });
   }
 
   Future<void> _stop() async {
+    _userStopped = true;
+    _cancelWatchdog();
+    if (_offlineActive) {
+      await OfflineAsr.instance.stop();
+      if (!mounted) return;
+      setState(() {
+        _listening = false;
+        _offlineActive = false;
+        if (!_error) {
+          _status = _draftCtrl.text.trim().isEmpty ? '未识别到文字' : '识别完成';
+        }
+      });
+      return;
+    }
     await VoiceRecognizer.instance.stopSession();
     if (!mounted) return;
     setState(() {
       _listening = false;
       if (!_error) {
-        _status = _draftCtrl.text.trim().isEmpty
-            ? '已停止录音，未识别到文字，可重新录音'
-            : '识别完成，可修改文字后确认插入';
+        _status = _draftCtrl.text.trim().isEmpty ? '未识别到文字' : '识别完成';
       }
     });
   }
 
   Future<void> _restart() async {
+    if (_offlineActive) {
+      _offlineActive = false;
+      await OfflineAsr.instance.cancel();
+    }
     _draftCtrl.clear();
     _userEdited = false;
-    await _start();
+    await _initFlow();
   }
 
   /// 调用系统自带的语音输入弹窗（RecognizerIntent）。
@@ -621,9 +893,12 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
     if (_starting || _listening) return;
     FocusScope.of(context).unfocus();
     try {
-      const MethodChannel channel =
-          MethodChannel('com.zhongyi.tcm_books/speech');
-      final String? text = await channel.invokeMethod<String>('startSystemSpeech');
+      const MethodChannel channel = MethodChannel(
+        'com.zhongyi.tcm_books/speech',
+      );
+      final String? text = await channel.invokeMethod<String>(
+        'startSystemSpeech',
+      );
       if (!mounted) return;
       if (text != null && text.trim().isNotEmpty) {
         final String value = text.trim();
@@ -634,32 +909,31 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
         _userEdited = true;
         setState(() {
           _error = false;
-          _status = '已通过系统语音输入获取文字，可修改后确认插入';
+          _status = '已获取文字';
         });
       } else {
         setState(() {
           _error = false;
-          _status = _systemMode
-              ? '已取消系统语音弹窗，可继续用键盘语音输入或直接输入文字'
-              : '已取消系统语音输入，可重新录音或直接输入文字';
+          _status = '已取消';
         });
       }
     } on PlatformException catch (e) {
       if (!mounted) return;
+      final bool unavailable = e.code == 'UNAVAILABLE';
       setState(() {
-        _error = true;
-        _status = e.code == 'UNAVAILABLE'
-            ? (_systemMode
-                ? '系统语音弹窗不可用，请使用键盘语音输入（长按空格键或点键盘麦克风），也可以直接输入文字或使用图片识字'
-                : '当前手机没有可用的系统语音弹窗，请改用文字输入、输入法语音输入或图片识字')
+        _error = !unavailable;
+        _status = unavailable
+            ? '系统语音不可用，请用键盘语音'
             : mapVoiceError('${e.code} ${e.message ?? ''}');
       });
+      if (unavailable) _focusDraftForImeVoice();
     } on MissingPluginException {
       if (!mounted) return;
       setState(() {
-        _error = true;
-        _status = '当前设备不支持系统语音弹窗，请使用键盘语音输入（长按空格或点键盘麦克风），也可以手动输入或图片识字';
+        _error = false;
+        _status = '系统语音不可用，请用键盘语音';
       });
+      _focusDraftForImeVoice();
     }
   }
 
@@ -671,236 +945,193 @@ class _VoiceInputSheetState extends State<_VoiceInputSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final double keyboard = MediaQuery.of(context).viewInsets.bottom;
     final bool busy = _starting;
     final bool listening = _listening;
     final bool hasText = _draftCtrl.text.trim().isNotEmpty;
-    return Padding(
-      padding: EdgeInsets.only(bottom: keyboard),
-      child: SafeArea(
-        top: false,
-        child: SingleChildScrollView(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Container(
-                      width: 4,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        color: kCinnabar,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      '语音输入',
-                      style: TextStyle(
-                        fontFamily: kSerifFamily,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                        color: kInk,
-                      ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.close, size: 19),
-                      color: kInkSoft,
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
+    return SheetFrame(
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Container(
+                width: 4,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: kCinnabar,
+                  borderRadius: BorderRadius.circular(2),
                 ),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: <Widget>[
-                    if (listening) ...<Widget>[
-                      const _PulseDot(),
-                      const SizedBox(width: 6),
-                    ],
-                    Expanded(
-                      child: Text(
-                        _status,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.4,
-                          color: _error ? kCinnabar : kInkSoft,
-                        ),
-                      ),
-                    ),
-                  ],
+              ),
+              const SizedBox(width: 8),
+              const Text(
+                '语音输入',
+                style: TextStyle(
+                  fontFamily: kSerifFamily,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: kInk,
                 ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _draftCtrl,
-                  focusNode: _draftFocus,
-                  readOnly: listening || busy,
-                  minLines: 3,
-                  maxLines: 6,
-                  onChanged: (_) {
-                    _userEdited = true;
-                    setState(() {});
-                  },
-                  style: const TextStyle(
-                    fontFamily: kSerifFamily,
-                    fontSize: 15,
-                    height: 1.65,
-                    color: kInk,
-                  ),
-                  decoration: InputDecoration(
-                    hintText: _systemMode
-                        ? '点击下方“唤起键盘语音输入”，用输入法麦克风或长按空格说话，文字会填到这里，可直接修改'
-                        : (listening
-                            ? '请开始说话，识别文字会实时显示在这里…'
-                            : (busy
-                                ? '正在准备语音识别…'
-                                : '识别结果会显示在这里，可直接修改后再插入')),
-                    hintStyle: const TextStyle(
-                      fontSize: 13,
-                      color: kInkSoft,
-                    ),
-                    filled: true,
-                    fillColor: kPaperDeep.withValues(alpha: 0.35),
-                    contentPadding: const EdgeInsets.all(12),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: kPaperDeep),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      borderSide: const BorderSide(color: kJade, width: 1.2),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  '确认后才会插入到批注/笔记，取消不会改动原内容。',
-                  style: TextStyle(fontSize: 11, color: kInkSoft),
-                ),
-                if (_systemMode) ...<Widget>[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: kJade,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      onPressed: () =>
-                          _focusDraftForImeVoice(announce: true),
-                      icon: const Icon(
-                        Icons.keyboard_alt_outlined,
-                        size: 18,
-                        color: kPaper,
-                      ),
-                      label: const Text(
-                        '唤起键盘语音输入',
-                        maxLines: 1,
-                        softWrap: false,
-                        style: TextStyle(color: kPaper),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                      ),
-                      onPressed: _systemSpeechFallback,
-                      icon: const Icon(
-                        Icons.record_voice_over_outlined,
-                        size: 17,
-                        color: kJade,
-                      ),
-                      label: Text(
-                        _intentAvailable ? '使用系统语音弹窗' : '仍要尝试系统语音弹窗',
-                        maxLines: 1,
-                        softWrap: false,
-                      ),
-                    ),
-                  ),
-                ] else if (!listening && !busy && !hasText) ...<Widget>[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                      ),
-                      onPressed: _systemSpeechFallback,
-                      icon: const Icon(
-                        Icons.record_voice_over_outlined,
-                        size: 17,
-                        color: kJade,
-                      ),
-                      label: const Text(
-                        '使用系统语音输入（备用方式）',
-                        maxLines: 1,
-                        softWrap: false,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 10),
-                Row(
-                  children: <Widget>[
-                    if (!_systemMode && !listening && !busy)
-                      TextButton.icon(
-                        onPressed: _restart,
-                        icon: const Icon(Icons.refresh, size: 16),
-                        label: const Text('重新录音'),
-                      ),
-                    const Spacer(),
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: const Text('取消'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: kJade,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 11,
-                        ),
-                      ),
-                      onPressed: busy
-                          ? null
-                          : (listening
-                              ? _stop
-                              : (hasText ? _confirm : null)),
-                      icon: busy
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: kPaper,
-                              ),
-                            )
-                          : Icon(
-                              listening
-                                  ? Icons.stop_circle_outlined
-                                  : Icons.check_circle_outline,
-                              size: 18,
-                            ),
-                      label: Text(
-                        busy
-                            ? '准备中…'
-                            : (listening ? '停止录音' : '确认插入'),
-                      ),
-                    ),
-                  ],
-                ),
+              ),
+              const Spacer(),
+              IconButton(
+                icon: const Icon(Icons.close, size: 19),
+                color: kInkSoft,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              if (listening) ...<Widget>[
+                const _PulseDot(),
+                const SizedBox(width: 6),
               ],
+              Expanded(
+                child: Text(
+                  _status,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: _error ? kCinnabar : kInkSoft,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _draftCtrl,
+            focusNode: _draftFocus,
+            readOnly: listening || busy,
+            minLines: 2,
+            maxLines: 5,
+            onChanged: (_) {
+              _userEdited = true;
+              setState(() {});
+            },
+            style: const TextStyle(
+              fontFamily: kSerifFamily,
+              fontSize: 15,
+              height: 1.65,
+              color: kInk,
+            ),
+            decoration: InputDecoration(
+              hintText: listening ? '请说话…' : (busy ? '正在准备…' : '识别结果会显示在这里'),
+              hintStyle: const TextStyle(fontSize: 13, color: kInkSoft),
+              filled: true,
+              fillColor: kPaperDeep.withValues(alpha: 0.35),
+              contentPadding: const EdgeInsets.all(12),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: kPaperDeep),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+                borderSide: const BorderSide(color: kJade, width: 1.2),
+              ),
             ),
           ),
-        ),
+          if (_systemMode) ...<Widget>[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: kJade,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () => _focusDraftForImeVoice(announce: true),
+                icon: const Icon(
+                  Icons.keyboard_alt_outlined,
+                  size: 18,
+                  color: kPaper,
+                ),
+                label: const Text(
+                  '键盘语音',
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(color: kPaper),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                ),
+                onPressed: _systemSpeechFallback,
+                icon: const Icon(
+                  Icons.record_voice_over_outlined,
+                  size: 17,
+                  color: kJade,
+                ),
+                label: const Text('系统语音', maxLines: 1, softWrap: false),
+              ),
+            ),
+          ] else if (!listening && !busy && !hasText) ...<Widget>[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                ),
+                onPressed: _systemSpeechFallback,
+                icon: const Icon(
+                  Icons.record_voice_over_outlined,
+                  size: 17,
+                  color: kJade,
+                ),
+                label: const Text('系统语音输入', maxLines: 1, softWrap: false),
+              ),
+            ),
+          ],
+        ],
+      ),
+      footer: Row(
+        children: <Widget>[
+          if (!_systemMode && !listening && !busy)
+            TextButton.icon(
+              onPressed: _restart,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: const Text('重新录音'),
+            ),
+          const Spacer(),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          const SizedBox(width: 8),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: kJade,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+            ),
+            onPressed: busy
+                ? null
+                : (listening ? _stop : (hasText ? _confirm : null)),
+            icon: busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: kPaper,
+                    ),
+                  )
+                : Icon(
+                    listening
+                        ? Icons.stop_circle_outlined
+                        : Icons.check_circle_outline,
+                    size: 18,
+                  ),
+            label: Text(busy ? '准备中…' : (listening ? '停止录音' : '确认插入')),
+          ),
+        ],
       ),
     );
   }

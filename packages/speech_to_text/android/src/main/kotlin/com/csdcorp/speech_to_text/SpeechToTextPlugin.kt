@@ -289,7 +289,9 @@ public class SpeechToTextPlugin :
         var listenMode = enumValues<ListenMode>()[listenModeIndex]
 
         resultSent = false
-        createRecognizer(onDevice, listenMode, pauseFor)
+        // 每次 listen 都重建 recognizer：部分厂商引擎在 stop/cancel 后复用实例会
+        // 静默无结果或抛异常，导致「未识别到文字」→「recognizerNotAvailable」循环。
+        createRecognizer(onDevice, listenMode, pauseFor, forceRecreate = true)
         minRms = 1000.0F
         maxRms = -100.0F
         debugLog("Start listening")
@@ -339,10 +341,9 @@ public class SpeechToTextPlugin :
                 speechRecognizer?.stopListening()
             } catch (t: Throwable) {
                 Log.e(logTag, "Failed to stop listening", t)
+            } finally {
+                destroyRecognizerNow()
             }
-        }
-        if ( !recognizerStops ) {
-            destroyRecognizer()
         }
         notifyListening(isRecording = false)
         result.success(true)
@@ -360,10 +361,9 @@ public class SpeechToTextPlugin :
                 speechRecognizer?.cancel()
             } catch (t: Throwable) {
                 Log.e(logTag, "Failed to cancel listening", t)
+            } finally {
+                destroyRecognizerNow()
             }
-        }
-        if ( !recognizerStops ) {
-            destroyRecognizer()
         }
         notifyListening(isRecording = false)
         result.success(true)
@@ -614,17 +614,13 @@ public class SpeechToTextPlugin :
         }
     }
 
-    private fun createRecognizer(onDevice: Boolean, listenMode: ListenMode, pauseFor: Int?) {
-        if ( null != speechRecognizer && onDevice == lastOnDevice ) {
+    private fun createRecognizer(onDevice: Boolean, listenMode: ListenMode, pauseFor: Int?,
+                                 forceRecreate: Boolean = false) {
+        if ( !forceRecreate && null != speechRecognizer && onDevice == lastOnDevice ) {
             return
         }
         lastOnDevice = onDevice
-        try {
-            speechRecognizer?.destroy()
-        } catch (t: Throwable) {
-            Log.e(logTag, "Failed to destroy old recognizer", t)
-        }
-        speechRecognizer = null
+        destroyRecognizerNow()
         handler.post {
             try {
                 debugLog("Creating recognizer")
@@ -725,18 +721,17 @@ public class SpeechToTextPlugin :
         }
     }
 
-    private fun destroyRecognizer() {
-
-        handler.postDelayed( {
-            try {
-                debugLog("Recognizer destroy")
-                speechRecognizer?.destroy();
-                speechRecognizer = null;
-            } catch (t: Throwable) {
-                Log.e(logTag, "Failed to destroy recognizer", t)
-                speechRecognizer = null
-            }
-        }, 50 )
+    /// 同步销毁当前识别器：必须在主线程调用，避免延迟销毁误伤下一次 listen 新建的实例。
+    private fun destroyRecognizerNow() {
+        val recognizer = speechRecognizer
+        speechRecognizer = null
+        if (recognizer == null) return
+        try {
+            debugLog("Recognizer destroy")
+            recognizer.destroy()
+        } catch (t: Throwable) {
+            Log.e(logTag, "Failed to destroy recognizer", t)
+        }
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean {
         when (requestCode) {

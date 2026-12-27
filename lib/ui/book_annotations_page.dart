@@ -11,6 +11,7 @@ import 'share_preview_page.dart';
 import 'widgets/book_tile.dart';
 import 'widgets/export_sheet.dart';
 import 'widgets/input_assist_bar.dart';
+import 'widgets/sheet_frame.dart';
 
 /// 批注系统：汇总本书所有标红 / 划线 / 高亮 / 文字批注。
 class BookAnnotationsPage extends StatefulWidget {
@@ -46,21 +47,25 @@ class _BookAnnotationsPageState extends State<BookAnnotationsPage> {
       if (_filter == 'underline' && !m.isUnderline) return false;
       if (_filter == 'highlight' && !m.isHighlight) return false;
       if (q.isEmpty) return true;
-      return '${m.quote} ${m.comment} ${m.sectionTitle}'
-          .toLowerCase()
-          .contains(q);
+      return '${m.quote} ${m.comment} ${m.sectionTitle}'.toLowerCase().contains(
+        q,
+      );
     }).toList();
   }
 
   Future<void> _editComment(TextMark mark) async {
-    final TextEditingController ctrl =
-        TextEditingController(text: mark.comment);
+    final TextEditingController ctrl = TextEditingController(
+      text: mark.comment,
+    );
     String kind = mark.kind;
     bool confirming = false;
+    bool expanded = false;
     final bool? ok = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: kPaper,
+      shape: kSheetShape,
       builder: (BuildContext ctx) => StatefulBuilder(
         builder: (BuildContext ctx2, StateSetter setSheet) {
           Future<void> handleClose() async {
@@ -98,129 +103,146 @@ class _BookAnnotationsPageState extends State<BookAnnotationsPage> {
               if (didPop) return;
               handleClose();
             },
-            child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                12,
-                20,
-                14 + MediaQuery.of(ctx2).viewInsets.bottom,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        const Text(
-                          '编辑批注',
-                          style: TextStyle(
-                            fontFamily: kSerifFamily,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: kInk,
-                          ),
+            child: SheetFrame(
+              expand: expanded,
+              body: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      const Text(
+                        '编辑批注',
+                        style: TextStyle(
+                          fontFamily: kSerifFamily,
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                          color: kInk,
                         ),
-                        const Spacer(),
-                        IconButton(
-                          icon: const Icon(Icons.close, size: 18),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: expanded ? '退出全屏' : '全屏',
+                        icon: Icon(
+                          expanded ? Icons.fullscreen_exit : Icons.fullscreen,
+                          size: 20,
+                        ),
+                        color: kInkSoft,
+                        onPressed: () => setSheet(() => expanded = !expanded),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        color: kInkSoft,
+                        onPressed: handleClose,
+                      ),
+                    ],
+                  ),
+                  Container(
+                    width: double.infinity,
+                    constraints: const BoxConstraints(maxHeight: 100),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                    decoration: BoxDecoration(
+                      color: kPaperDeep.withValues(alpha: 0.55),
+                      border: const Border(
+                        left: BorderSide(color: kCinnabar, width: 3),
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Text(
+                        '「${mark.quote}」',
+                        style: const TextStyle(
+                          fontFamily: kSerifFamily,
+                          fontSize: 13,
+                          height: 1.65,
                           color: kInkSoft,
-                          onPressed: handleClose,
-                        ),
-                      ],
-                    ),
-                    Container(
-                      width: double.infinity,
-                      constraints: const BoxConstraints(maxHeight: 100),
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                      decoration: BoxDecoration(
-                        color: kPaperDeep.withValues(alpha: 0.55),
-                        border: const Border(
-                          left: BorderSide(color: kCinnabar, width: 3),
-                        ),
-                      ),
-                      child: SingleChildScrollView(
-                        child: Text(
-                          '「${mark.quote}」',
-                          style: const TextStyle(
-                            fontFamily: kSerifFamily,
-                            fontSize: 13,
-                            height: 1.65,
-                            color: kInkSoft,
-                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      '标注样式',
-                      style: TextStyle(fontSize: 12, color: kInkSoft),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    '标注样式',
+                    style: TextStyle(fontSize: 12, color: kInkSoft),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    children: <Widget>[
+                      _styleChip('批注', TextMark.kindComment, kind, (String v) {
+                        setSheet(() => kind = v);
+                      }),
+                      _styleChip('标红', TextMark.kindRed, kind, (String v) {
+                        setSheet(() => kind = v);
+                      }),
+                      _styleChip('划线', TextMark.kindUnderline, kind, (
+                        String v,
+                      ) {
+                        setSheet(() => kind = v);
+                      }),
+                      _styleChip('高亮', TextMark.kindHighlight, kind, (
+                        String v,
+                      ) {
+                        setSheet(() => kind = v);
+                      }),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: ctrl,
+                    autofocus: true,
+                    keyboardType: TextInputType.multiline,
+                    minLines: 4,
+                    maxLines: null,
+                    style: const TextStyle(
+                      fontFamily: 'NoteHand',
+                      fontSize: 18,
+                      height: 1.6,
                     ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      children: <Widget>[
-                        _styleChip('批注', TextMark.kindComment, kind, (String v) {
-                          setSheet(() => kind = v);
-                        }),
-                        _styleChip('标红', TextMark.kindRed, kind, (String v) {
-                          setSheet(() => kind = v);
-                        }),
-                        _styleChip('划线', TextMark.kindUnderline, kind,
-                            (String v) {
-                          setSheet(() => kind = v);
-                        }),
-                        _styleChip('高亮', TextMark.kindHighlight, kind,
-                            (String v) {
-                          setSheet(() => kind = v);
-                        }),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: ctrl,
-                      autofocus: true,
-                      maxLines: 4,
-                      style: const TextStyle(
-                        fontFamily: 'NoteHand',
-                        fontSize: 18,
-                        height: 1.6,
+                    decoration: InputDecoration(
+                      hintText: '写下你的想法批注…',
+                      filled: true,
+                      fillColor: const Color(0xFFFBF6EA),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: kPaperDeep),
                       ),
-                      decoration: InputDecoration(
-                        hintText: '写下你的想法批注…',
-                        filled: true,
-                        fillColor: const Color(0xFFFBF6EA),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: kPaperDeep),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: kPaperDeep),
-                        ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: const BorderSide(color: kPaperDeep),
                       ),
                     ),
+                  ),
+                  if (!expanded) ...<Widget>[
                     const SizedBox(height: 8),
                     InputAssistBar(controller: ctrl),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: kJade,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        icon: const Icon(Icons.save_outlined, size: 18),
-                        label: const Text('保存修改'),
-                        onPressed: () => Navigator.of(ctx2).pop(true),
-                      ),
-                    ),
                   ],
-                ),
+                ],
               ),
-            ),
+              footer: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (expanded) ...<Widget>[
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: InputAssistBar(controller: ctrl, floating: true),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kJade,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                      ),
+                      icon: const Icon(Icons.save_outlined, size: 18),
+                      label: const Text('保存修改'),
+                      onPressed: () => Navigator.of(ctx2).pop(true),
+                    ),
+                  ),
+                ],
+              ),
             ),
           );
         },
@@ -282,10 +304,8 @@ class _BookAnnotationsPageState extends State<BookAnnotationsPage> {
   void _share(TextMark mark) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => SharePreviewPage(
-          card: shareCardFromMark(mark),
-          format: 'png',
-        ),
+        builder: (_) =>
+            SharePreviewPage(card: shareCardFromMark(mark), format: 'png'),
       ),
     );
   }
@@ -329,20 +349,21 @@ class _BookAnnotationsPageState extends State<BookAnnotationsPage> {
           ListenableBuilder(
             listenable: NotesStore.instance,
             builder: (BuildContext ctx, Widget? _) {
-              final List<TextMark> marks =
-                  NotesStore.instance.marksForBook(widget.bookId);
+              final List<TextMark> marks = NotesStore.instance.marksForBook(
+                widget.bookId,
+              );
               return IconButton(
                 tooltip: '导出批注',
                 icon: const Icon(Icons.ios_share_outlined, size: 20),
                 onPressed: marks.isEmpty
                     ? null
                     : () => showExportSheet(
-                          ctx,
-                          notes: const <Note>[],
-                          annotations: marks,
-                          bookTitle: widget.bookTitle,
-                          baseName: '批注_${widget.bookTitle}',
-                        ),
+                        ctx,
+                        notes: const <Note>[],
+                        annotations: marks,
+                        bookTitle: widget.bookTitle,
+                        baseName: '批注_${widget.bookTitle}',
+                      ),
               );
             },
           ),
@@ -351,10 +372,13 @@ class _BookAnnotationsPageState extends State<BookAnnotationsPage> {
       body: ListenableBuilder(
         listenable: NotesStore.instance,
         builder: (BuildContext ctx, Widget? _) {
-          final List<TextMark> all =
-              NotesStore.instance.marksForBook(widget.bookId);
+          final List<TextMark> all = NotesStore.instance.marksForBook(
+            widget.bookId,
+          );
           final List<TextMark> marks = _filtered(all);
-          final int commentCount = all.where((TextMark m) => m.hasComment).length;
+          final int commentCount = all
+              .where((TextMark m) => m.hasComment)
+              .length;
           return Column(
             children: <Widget>[
               if (all.isNotEmpty) ...<Widget>[
@@ -426,10 +450,7 @@ class _BookAnnotationsPageState extends State<BookAnnotationsPage> {
         label: Text(label),
         selected: selected,
         showCheckmark: false,
-        labelStyle: TextStyle(
-          fontSize: 12,
-          color: selected ? kPaper : kInk,
-        ),
+        labelStyle: TextStyle(fontSize: 12, color: selected ? kPaper : kInk),
         selectedColor: kCinnabar,
         backgroundColor: kPaperDeep.withValues(alpha: 0.45),
         side: BorderSide.none,

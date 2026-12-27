@@ -36,34 +36,32 @@ String mapVoiceError(String raw) {
       m.contains('not available') ||
       m.contains('unavailable') ||
       m.contains('missingcontext')) {
-    return '当前手机的系统语音服务不可直接调用；请改用输入法语音输入（长按键盘空格键或点键盘麦克风，如小艺/讯飞/百度输入法），也可以手动输入或图片识字';
+    return '系统语音不可用';
   }
   if (m.contains('multiple_requests') || m.contains('multiple requests')) {
-    return '语音识别正在启动，请稍候再试';
+    return '请稍候再试';
   }
   if (m.contains('permission') || m.contains('insufficient')) {
-    return '需要麦克风权限，请在系统设置中允许后再试';
+    return '需要麦克风权限';
   }
-  if (m.contains('no_match')) return '没有听清，请靠近麦克风再试一次';
-  if (m.contains('speech_timeout')) return '没有检测到说话，请再试一次';
+  if (m.contains('no_match')) return '没有听清，请再试一次';
+  if (m.contains('speech_timeout')) return '没有检测到说话';
   if (m.contains('network_timeout') || m.contains('network')) {
-    return '语音识别服务需要网络或暂不可用，请检查网络或系统语音服务';
+    return '语音服务需要网络';
   }
-  if (m.contains('audio')) return '麦克风不可用，请检查是否被其他应用占用';
-  if (m.contains('busy')) return '语音识别正忙，请稍后再试';
-  if (m.contains('too_many_requests')) return '语音识别请求过于频繁，请稍后再试';
-  if (m.contains('language')) {
-    return '当前系统语音不支持中文，请改用输入法语音输入（长按键盘空格或点键盘麦克风），也可以手动输入或图片识字';
-  }
+  if (m.contains('audio')) return '麦克风不可用';
+  if (m.contains('busy')) return '语音识别正忙';
+  if (m.contains('too_many_requests')) return '请稍后再试';
+  if (m.contains('language')) return '系统语音不支持中文';
   if (m.contains('server_disconnected') ||
       m.contains('client') ||
       m.contains('server')) {
-    return '语音识别服务异常，请稍后再试';
+    return '语音服务异常';
   }
   if (m.contains('not initialized') || m.contains('notinitialized')) {
-    return '语音识别尚未就绪，请稍后重试';
+    return '语音识别未就绪';
   }
-  return '语音识别失败，请重试；也可以改用输入法语音输入（长按键盘空格或点键盘麦克风）、文字输入或图片识字';
+  return '语音识别失败';
 }
 
 /// 跨 Android 版本（Android 7.0 / API 24 至 Android 16 / API 36）的语音识别封装：
@@ -86,10 +84,46 @@ class VoiceRecognizer {
   void Function(SpeechRecognitionError)? _onError;
 
   bool _sawListening = false;
-  bool _sawDone = false;
   bool _sawError = false;
   String? _lastErrorCode;
   int _generation = 0;
+  String? _resolvedLocaleId;
+
+  /// 从系统可用语言列表里挑一个中文 locale（优先 zh-CN / 简体），
+  /// 适配不同厂商的中文识别引擎；查询超时或失败时回退 zh_CN。
+  Future<String> _resolveLocaleId() async {
+    if (_resolvedLocaleId != null) return _resolvedLocaleId!;
+    String id = 'zh_CN';
+    try {
+      final List<stt.LocaleName> list = await _speech
+          .locales()
+          .timeout(const Duration(milliseconds: 4000));
+      stt.LocaleName? pick;
+      for (final stt.LocaleName l in list) {
+        final String k = '${l.localeId} ${l.name}'.toLowerCase();
+        final bool isZh = k.contains('zh') ||
+            k.contains('cmn') ||
+            k.contains('chinese') ||
+            k.contains('中文');
+        if (!isZh) continue;
+        pick ??= l;
+        if (k.contains('cn') ||
+            k.contains('hans') ||
+            k.contains('china') ||
+            k.contains('简体')) {
+          pick = l;
+          break;
+        }
+      }
+      if (pick != null && pick.localeId.isNotEmpty) {
+        id = pick.localeId;
+      }
+    } catch (_) {
+      // 部分无 GMS 机型 locales 查询无响应：超时后继续用 zh_CN
+    }
+    _resolvedLocaleId = id;
+    return id;
+  }
 
   Future<void> ensureInitialized() async {
     if (_initialized) return;
@@ -97,6 +131,10 @@ class VoiceRecognizer {
     try {
       await _initFuture;
       _initialized = true;
+    } catch (e) {
+      // 初始化失败时复位，允许下次重新检测与初始化
+      _initialized = false;
+      rethrow;
     } finally {
       _initFuture = null;
     }
@@ -108,17 +146,13 @@ class VoiceRecognizer {
       ok = await _speech.initialize(
         onStatus: _handleStatus,
         onError: _handleError,
-        finalTimeout: const Duration(milliseconds: 200),
         options: <stt.SpeechConfigOption>[stt.SpeechToText.androidNoBluetooth],
       );
     } catch (e) {
       throw VoiceRecognizerException.from(e, code: 'init_failed');
     }
     if (!ok) {
-      throw const VoiceRecognizerException(
-        'init_failed',
-        '无法启动语音识别：请允许麦克风权限；也可以直接用输入法语音输入（长按键盘空格或点键盘麦克风）、文字输入或图片识字',
-      );
+      throw const VoiceRecognizerException('init_failed', '需要麦克风权限');
     }
   }
 
@@ -128,13 +162,19 @@ class VoiceRecognizer {
     required void Function(SpeechRecognitionError error) onError,
   }) async {
     final int gen = ++_generation;
-    await _quietCancel();
+    // 仅在已初始化且确实在听时取消上一次会话（与官方示例一致，避免首次调用前的多余原生调用）
+    if (_initialized && _speech.isListening) {
+      try {
+        await _speech.cancel();
+      } catch (_) {
+        // 忽略取消失败
+      }
+    }
     if (gen != _generation) return;
     _onResult = onResult;
     _onStatus = onStatus;
     _onError = onError;
     _sawListening = false;
-    _sawDone = false;
     _sawError = false;
     _lastErrorCode = null;
 
@@ -146,8 +186,8 @@ class VoiceRecognizer {
     }
     if (gen != _generation) return;
 
-    // 直接指定中文，避免部分无 GMS 机型（如华为）查询语言列表时广播无响应而卡住
-    const String localeId = 'zh_CN';
+    // 优先从系统语言列表挑中文 locale（适配厂商识别引擎），超时则回退 zh_CN
+    final String localeId = await _resolveLocaleId();
 
     if (gen != _generation) return;
     try {
@@ -157,9 +197,9 @@ class VoiceRecognizer {
           localeId: localeId,
           partialResults: true,
           listenMode: stt.ListenMode.dictation,
-          cancelOnError: true,
+          cancelOnError: false,
           pauseFor: const Duration(seconds: 5),
-          listenFor: const Duration(minutes: 3),
+          listenFor: const Duration(minutes: 1),
         ),
       );
     } catch (e) {
@@ -168,39 +208,23 @@ class VoiceRecognizer {
     }
     if (gen != _generation) return;
 
-    // 等待系统真正进入聆听状态（部分老机型/无服务机型会静默失败）
+    // 短等待确认系统已进入聆听状态；不再因缺少状态回调而长时间空等或误判。
     final DateTime deadline =
-        DateTime.now().add(const Duration(milliseconds: 2600));
+        DateTime.now().add(const Duration(milliseconds: 900));
     while (DateTime.now().isBefore(deadline)) {
       if (gen != _generation) return;
-      if (_sawListening) return;
+      if (_sawListening || _speech.isListening) return;
       if (_sawError) {
         throw VoiceRecognizerException(
           _lastErrorCode ?? 'start_error',
           mapVoiceError(_lastErrorCode ?? ''),
         );
       }
-      if (_sawDone) {
-        throw const VoiceRecognizerException(
-          'start_closed',
-          '语音识别未能开始录音，请重新录音；也可以改用文字输入或图片识字',
-        );
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
     }
     if (gen != _generation) return;
-    if (_sawListening) return;
-    if (_sawError) {
-      throw VoiceRecognizerException(
-        _lastErrorCode ?? 'start_error',
-        mapVoiceError(_lastErrorCode ?? ''),
-      );
-    }
-    await cancelSession();
-    throw const VoiceRecognizerException(
-      'no_response',
-      '语音识别服务没有响应。可以改用输入法语音输入（长按键盘空格或点键盘麦克风）、文字输入或图片识字',
-    );
+    // 插件在系统未真正开始聆听时会静默返回，这里显式报错以便上层切备用方式
+    throw const VoiceRecognizerException('start_closed', '未能开始录音');
   }
 
   Future<void> stopSession() async {
@@ -224,19 +248,6 @@ class VoiceRecognizer {
     }
   }
 
-  Future<void> _quietCancel() async {
-    _onResult = null;
-    _onStatus = null;
-    _onError = null;
-    try {
-      await _speech.cancel();
-    } catch (_) {
-      // 忽略取消异常
-    }
-    // 让上一次会话的取消回调先结束，再开始新会话
-    await Future<void>.delayed(const Duration(milliseconds: 60));
-  }
-
   void _handleResult(SpeechRecognitionResult result) {
     _onResult?.call(result);
   }
@@ -244,9 +255,6 @@ class VoiceRecognizer {
   void _handleStatus(String status) {
     if (status == stt.SpeechToText.listeningStatus) {
       _sawListening = true;
-    } else if (status == stt.SpeechToText.doneStatus ||
-        status == stt.SpeechToText.notListeningStatus) {
-      _sawDone = true;
     }
     _onStatus?.call(status);
   }

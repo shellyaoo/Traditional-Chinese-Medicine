@@ -26,6 +26,9 @@ dependencies:
   speech_to_text:
     path: packages/speech_to_text
   google_mlkit_text_recognition: ^1.0.3
+  # 离线语音识别（内置中文流式模型，不依赖系统语音服务/网络，华为等无 GMS 机型可用）
+  sherpa_onnx: 2.0.1
+  record: ^7.1.2
 
 dev_dependencies:
   flutter_test:
@@ -40,6 +43,7 @@ flutter:
     - assets/data/
     - assets/books/
     - assets/icon/
+    - assets/asr/
 
   fonts:
     - family: NoteHand

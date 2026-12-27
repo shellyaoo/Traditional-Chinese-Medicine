@@ -13,6 +13,7 @@ import 'notes_page.dart';
 import 'widgets/input_assist_bar.dart';
 import 'widgets/pinyin_text.dart';
 import 'widgets/selectable_paragraph.dart';
+import 'widgets/sheet_frame.dart';
 
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
@@ -87,10 +88,7 @@ class _ReaderPageState extends State<ReaderPage> {
   List<String> _paragraphsOf(int index) {
     return _paragraphCache.putIfAbsent(
       index,
-      () => Library.instance.paragraphsOf(
-        _text!,
-        widget.book.sections[index],
-      ),
+      () => Library.instance.paragraphsOf(_text!, widget.book.sections[index]),
     );
   }
 
@@ -136,8 +134,9 @@ class _ReaderPageState extends State<ReaderPage> {
           ListenableBuilder(
             listenable: NotesStore.instance,
             builder: (BuildContext ctx, Widget? _) {
-              final int count =
-                  NotesStore.instance.annotationCountForBook(book.id);
+              final int count = NotesStore.instance.annotationCountForBook(
+                book.id,
+              );
               return IconButton(
                 tooltip: '全书批注',
                 visualDensity: VisualDensity.compact,
@@ -183,10 +182,8 @@ class _ReaderPageState extends State<ReaderPage> {
                 ),
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => NotesPage(
-                      bookId: book.id,
-                      bookTitle: book.title,
-                    ),
+                    builder: (_) =>
+                        NotesPage(bookId: book.id, bookTitle: book.title),
                   ),
                 ),
               );
@@ -256,8 +253,7 @@ class _ReaderPageState extends State<ReaderPage> {
     // 波浪线颜色序号：划线 + 批注按全书阅读顺序统一编号，相邻必不同色
     final Map<String, int> wavySeq = <String, int>{};
     int wavyOrder = 0;
-    for (final TextMark m in NotesStore.instance
-        .marksForBook(widget.book.id)) {
+    for (final TextMark m in NotesStore.instance.marksForBook(widget.book.id)) {
       if (!m.isUnderline && !m.isComment) continue;
       wavySeq['${m.sectionIndex}|${m.quote.trim()}'] = wavyOrder;
       wavyOrder++;
@@ -266,8 +262,7 @@ class _ReaderPageState extends State<ReaderPage> {
       if (!m.isUnderline && !m.isComment) continue;
       final String q = m.quote.trim();
       if (q.isEmpty) continue;
-      final Color wavyColor =
-          wavyColorOf(wavySeq['${m.sectionIndex}|$q'] ?? 0);
+      final Color wavyColor = wavyColorOf(wavySeq['${m.sectionIndex}|$q'] ?? 0);
       _addRuns(
         runs,
         raw,
@@ -285,25 +280,28 @@ class _ReaderPageState extends State<ReaderPage> {
     }
 
     // 笔记背景色：按全书笔记阅读顺序编号，相邻必不同色
-    final List<Note> allNotes = NotesStore.instance
-        .forBook(widget.book.id)
-        .where((Note n) => !n.isAnnotation && n.quote.trim().isNotEmpty)
-        .toList()
-      ..sort((Note a, Note b) {
-        final int c = a.sectionIndex.compareTo(b.sectionIndex);
-        return c != 0 ? c : a.createdAt.compareTo(b.createdAt);
-      });
+    final List<Note> allNotes =
+        NotesStore.instance
+            .forBook(widget.book.id)
+            .where((Note n) => !n.isAnnotation && n.quote.trim().isNotEmpty)
+            .toList()
+          ..sort((Note a, Note b) {
+            final int c = a.sectionIndex.compareTo(b.sectionIndex);
+            return c != 0 ? c : a.createdAt.compareTo(b.createdAt);
+          });
     final Map<String, int> noteSeq = <String, int>{};
     for (int i = 0; i < allNotes.length; i++) {
       noteSeq[allNotes[i].id] = i;
     }
-    for (final Note n in NotesStore.instance
-        .forSection(widget.book.id, sectionIndex)) {
+    for (final Note n in NotesStore.instance.forSection(
+      widget.book.id,
+      sectionIndex,
+    )) {
       if (n.isAnnotation) continue;
       final String q = n.quote.trim();
       if (q.isEmpty) continue;
-      final Color bgColor =
-          wavyColorOf(noteSeq[n.id] ?? 0).withValues(alpha: 0.20);
+      final Color bgColor = wavyColorOf(noteSeq[n.id] ?? 0)
+          .withValues(alpha: 0.20);
       _addRuns(
         runs,
         raw,
@@ -356,10 +354,14 @@ class _ReaderPageState extends State<ReaderPage> {
     final List<String> paragraphs = _paragraphsOf(index);
     final bool pinyinMode = UserStore.instance.pinyinMode;
     final String? kw = widget.keyword;
-    final List<Note> notes =
-        NotesStore.instance.forSection(widget.book.id, index);
-    final List<TextMark> marks =
-        NotesStore.instance.marksForSection(widget.book.id, index);
+    final List<Note> notes = NotesStore.instance.forSection(
+      widget.book.id,
+      index,
+    );
+    final List<TextMark> marks = NotesStore.instance.marksForSection(
+      widget.book.id,
+      index,
+    );
     final int noteExtra = notes.isEmpty ? 0 : notes.length + 1;
 
     return NotificationListener<ScrollNotification>(
@@ -410,162 +412,176 @@ class _ReaderPageState extends State<ReaderPage> {
                   ],
                 ),
                 child: ListView.builder(
-        key: PageStorageKey<int>(index),
-        physics: _selPara != null ? const NeverScrollableScrollPhysics() : null,
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 34),
-        itemCount: paragraphs.length + 1 + noteExtra,
-        itemBuilder: (BuildContext context, int i) {
-          if (i == 0) {
-            // 卷次、篇名（含注音）同样可长按选字、批注、标红、划线、高亮。
-            final String titleText = section.title;
-            final String volText = section.volume;
-            final String? iq = widget.initialQuote;
-            final bool isHit = kw != null &&
-                kw.isNotEmpty &&
-                (titleText.contains(kw) || volText.contains(kw));
-            final bool isQuoteHit = iq != null &&
-                iq.isNotEmpty &&
-                (titleText.contains(iq) || volText.contains(iq));
-            final bool assignKey = (isHit || isQuoteHit) && !_hitKeyUsed;
-            if (assignKey) _hitKeyUsed = true;
-            if ((isHit || isQuoteHit) && !_scrolledToHit) {
-              _scrolledToHit = true;
-              final GlobalKey key = _hitKey;
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                final BuildContext? target = key.currentContext;
-                if (target != null) {
-                  Scrollable.ensureVisible(
-                    target,
-                    duration: const Duration(milliseconds: 350),
-                    curve: Curves.easeOut,
-                  );
-                }
-              });
-            }
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 22),
-              child: Container(
-                key: assignKey ? _hitKey : null,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    if (volText.isNotEmpty) ...<Widget>[
-                      SelectableParagraph(
-                        text: volText,
-                        pinyinMode: pinyinMode,
-                        fontSize: 12,
-                        lineHeight: pinyinMode ? 1.8 : 1.4,
-                        color: palette.soft,
-                        runs: _runsFor(volText, marks, kw, index),
-                        active: _selPara == -2,
-                        expandTick: _expandTick,
-                        onActivated: () => _activateSelection(-2),
-                        onDragging: _hideSelectionMenu,
-                        onSettled: _showSelectionMenu,
-                        onDismiss: _clearSelection,
-                        onTapMark: (int i, Offset p, String t) => _onTapWavyMark(i, p, volText),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    SelectableParagraph(
-                      text: titleText,
+                  key: PageStorageKey<int>(index),
+                  physics: _selPara != null
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 34),
+                  itemCount: paragraphs.length + 1 + noteExtra,
+                  itemBuilder: (BuildContext context, int i) {
+                    if (i == 0) {
+                      // 卷次、篇名（含注音）同样可长按选字、批注、标红、划线、高亮。
+                      final String titleText = section.title;
+                      final String volText = section.volume;
+                      final String? iq = widget.initialQuote;
+                      final bool isHit =
+                          kw != null &&
+                          kw.isNotEmpty &&
+                          (titleText.contains(kw) || volText.contains(kw));
+                      final bool isQuoteHit =
+                          iq != null &&
+                          iq.isNotEmpty &&
+                          (titleText.contains(iq) || volText.contains(iq));
+                      final bool assignKey =
+                          (isHit || isQuoteHit) && !_hitKeyUsed;
+                      if (assignKey) _hitKeyUsed = true;
+                      if ((isHit || isQuoteHit) && !_scrolledToHit) {
+                        _scrolledToHit = true;
+                        final GlobalKey key = _hitKey;
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          final BuildContext? target = key.currentContext;
+                          if (target != null) {
+                            Scrollable.ensureVisible(
+                              target,
+                              duration: const Duration(milliseconds: 350),
+                              curve: Curves.easeOut,
+                            );
+                          }
+                        });
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 22),
+                        child: Container(
+                          key: assignKey ? _hitKey : null,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              if (volText.isNotEmpty) ...<Widget>[
+                                SelectableParagraph(
+                                  text: volText,
+                                  pinyinMode: pinyinMode,
+                                  fontSize: 12,
+                                  lineHeight: pinyinMode ? 1.8 : 1.4,
+                                  color: palette.soft,
+                                  runs: _runsFor(volText, marks, kw, index),
+                                  active: _selPara == -2,
+                                  expandTick: _expandTick,
+                                  onActivated: () => _activateSelection(-2),
+                                  onDragging: _hideSelectionMenu,
+                                  onSettled: _showSelectionMenu,
+                                  onDismiss: _clearSelection,
+                                  onTapMark: (int i, Offset p, String t) =>
+                                      _onTapWavyMark(i, p, volText),
+                                ),
+                                const SizedBox(height: 8),
+                              ],
+                              SelectableParagraph(
+                                text: titleText,
+                                pinyinMode: pinyinMode,
+                                fontSize: _fontSize + 5,
+                                lineHeight: pinyinMode ? 1.9 : 1.5,
+                                color: palette.text,
+                                family: kSerifFamily,
+                                fontWeight: FontWeight.w600,
+                                runs: _runsFor(titleText, marks, kw, index),
+                                active: _selPara == -1,
+                                expandTick: _expandTick,
+                                onActivated: () => _activateSelection(-1),
+                                onDragging: _hideSelectionMenu,
+                                onSettled: _showSelectionMenu,
+                                onDismiss: _clearSelection,
+                                onTapMark: (int i, Offset p, String t) =>
+                                    _onTapWavyMark(i, p, titleText),
+                              ),
+                              const SizedBox(height: 10),
+                              Container(width: 30, height: 2, color: kCinnabar),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+
+                    final int notePos = i - paragraphs.length - 1;
+                    if (notePos >= 0) {
+                      if (notePos == 0) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 26, bottom: 8),
+                          child: Row(
+                            children: <Widget>[
+                              Container(width: 3, height: 12, color: kCinnabar),
+                              const SizedBox(width: 8),
+                              Text(
+                                '批 注',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: palette.soft,
+                                  letterSpacing: 2,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      return _noteCard(notes[notePos - 1], palette);
+                    }
+
+                    final String raw = paragraphs[i - 1];
+                    final String? iq = widget.initialQuote;
+                    final bool isHit = kw != null && raw.contains(kw);
+                    final bool isQuoteHit =
+                        iq != null && iq.isNotEmpty && raw.contains(iq);
+                    final bool assignKey =
+                        (isHit || isQuoteHit) && !_hitKeyUsed;
+                    if (assignKey) _hitKeyUsed = true;
+                    if ((isHit || isQuoteHit) && !_scrolledToHit) {
+                      _scrolledToHit = true;
+                      final GlobalKey key = _hitKey;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        final BuildContext? target = key.currentContext;
+                        if (target != null) {
+                          Scrollable.ensureVisible(
+                            target,
+                            duration: const Duration(milliseconds: 350),
+                            curve: Curves.easeOut,
+                          );
+                        }
+                      });
+                    }
+
+                    final int paraIndex = i - 1;
+                    final List<PinyinRunStyle> runs = _runsFor(
+                      raw,
+                      marks,
+                      kw,
+                      index,
+                    );
+                    final Widget body = SelectableParagraph(
+                      text: raw,
                       pinyinMode: pinyinMode,
-                      fontSize: _fontSize + 5,
-                      lineHeight: pinyinMode ? 1.9 : 1.5,
+                      fontSize: _fontSize,
+                      lineHeight: pinyinMode ? 2.0 : 1.9,
                       color: palette.text,
                       family: kSerifFamily,
-                      fontWeight: FontWeight.w600,
-                      runs: _runsFor(titleText, marks, kw, index),
-                      active: _selPara == -1,
+                      runs: runs,
+                      indent: !pinyinMode,
+                      active: _selPara == paraIndex,
                       expandTick: _expandTick,
-                      onActivated: () => _activateSelection(-1),
+                      onActivated: () => _activateSelection(paraIndex),
                       onDragging: _hideSelectionMenu,
                       onSettled: _showSelectionMenu,
                       onDismiss: _clearSelection,
-                      onTapMark: (int i, Offset p, String t) => _onTapWavyMark(i, p, titleText),
-                    ),
-                    const SizedBox(height: 10),
-                    Container(width: 30, height: 2, color: kCinnabar),
-                  ],
-                ),
-              ),
-            );
-          }
+                      onTapMark: (int i, Offset p, String t) =>
+                          _onTapWavyMark(i, p, raw),
+                    );
 
-          final int notePos = i - paragraphs.length - 1;
-          if (notePos >= 0) {
-            if (notePos == 0) {
-              return Padding(
-                padding: const EdgeInsets.only(top: 26, bottom: 8),
-                child: Row(
-                  children: <Widget>[
-                    Container(width: 3, height: 12, color: kCinnabar),
-                    const SizedBox(width: 8),
-                    Text(
-                      '批 注',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: palette.soft,
-                        letterSpacing: 2,
+                    return Padding(
+                      padding: EdgeInsets.only(bottom: _fontSize * 0.7),
+                      child: Container(
+                        key: assignKey ? _hitKey : null,
+                        child: body,
                       ),
-                    ),
-                  ],
-                ),
-              );
-            }
-            return _noteCard(notes[notePos - 1], palette);
-          }
-
-          final String raw = paragraphs[i - 1];
-          final String? iq = widget.initialQuote;
-          final bool isHit = kw != null && raw.contains(kw);
-          final bool isQuoteHit =
-              iq != null && iq.isNotEmpty && raw.contains(iq);
-          final bool assignKey = (isHit || isQuoteHit) && !_hitKeyUsed;
-          if (assignKey) _hitKeyUsed = true;
-          if ((isHit || isQuoteHit) && !_scrolledToHit) {
-            _scrolledToHit = true;
-            final GlobalKey key = _hitKey;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              final BuildContext? target = key.currentContext;
-              if (target != null) {
-                Scrollable.ensureVisible(
-                  target,
-                  duration: const Duration(milliseconds: 350),
-                  curve: Curves.easeOut,
-                );
-              }
-            });
-          }
-
-          final int paraIndex = i - 1;
-          final List<PinyinRunStyle> runs = _runsFor(raw, marks, kw, index);
-          final Widget body = SelectableParagraph(
-            text: raw,
-            pinyinMode: pinyinMode,
-            fontSize: _fontSize,
-            lineHeight: pinyinMode ? 2.0 : 1.9,
-            color: palette.text,
-            family: kSerifFamily,
-            runs: runs,
-            indent: !pinyinMode,
-            active: _selPara == paraIndex,
-            expandTick: _expandTick,
-            onActivated: () => _activateSelection(paraIndex),
-            onDragging: _hideSelectionMenu,
-            onSettled: _showSelectionMenu,
-            onDismiss: _clearSelection,
-            onTapMark: (int i, Offset p, String t) => _onTapWavyMark(i, p, raw),
-          );
-
-          return Padding(
-            padding: EdgeInsets.only(bottom: _fontSize * 0.7),
-            child: Container(
-              key: assignKey ? _hitKey : null,
-              child: body,
-            ),
-          );
-        },
+                    );
+                  },
                 ),
               ),
             ),
@@ -582,9 +598,7 @@ class _ReaderPageState extends State<ReaderPage> {
       child: InkWell(
         onTap: () {
           Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => NoteDetailPage(note: note),
-            ),
+            MaterialPageRoute<void>(builder: (_) => NoteDetailPage(note: note)),
           );
         },
         child: Container(
@@ -592,9 +606,7 @@ class _ReaderPageState extends State<ReaderPage> {
           padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
           decoration: BoxDecoration(
             color: palette.soft.withValues(alpha: 0.08),
-            border: const Border(
-              left: BorderSide(color: kCinnabar, width: 3),
-            ),
+            border: const Border(left: BorderSide(color: kCinnabar, width: 3)),
             borderRadius: BorderRadius.circular(4),
           ),
           child: Column(
@@ -629,10 +641,7 @@ class _ReaderPageState extends State<ReaderPage> {
               if (note.isInk && note.strokes.isNotEmpty)
                 AspectRatio(
                   aspectRatio: (note.inkW / note.inkH).clamp(0.5, 2.4),
-                  child: InkPreview(
-                    note: note,
-                    background: Colors.transparent,
-                  ),
+                  child: InkPreview(note: note, background: Colors.transparent),
                 )
               else
                 Text(
@@ -647,10 +656,7 @@ class _ReaderPageState extends State<ReaderPage> {
               const SizedBox(height: 5),
               Text(
                 '批注 · 点按查看或导出',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: palette.soft,
-                ),
+                style: TextStyle(fontSize: 10, color: palette.soft),
               ),
             ],
           ),
@@ -664,19 +670,22 @@ class _ReaderPageState extends State<ReaderPage> {
     final Book book = widget.book;
     final int idx = _index;
     final BookSection section = book.sections[idx];
+    final int noteCount = NotesStore.instance.forSection(book.id, idx).length;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       builder: (BuildContext ctx) => DraggableScrollableSheet(
         expand: false,
-        initialChildSize: 0.62,
-        maxChildSize: 0.92,
-        builder: (BuildContext ctx2, ScrollController controller) =>
-            ListenableBuilder(
+        // 有笔记时默认给更高的面板，避免内容多时只露出很少区域
+        initialChildSize: noteCount > 0 ? 0.86 : 0.62,
+        maxChildSize: 0.95,
+        builder: (BuildContext ctx2, ScrollController controller) => ListenableBuilder(
           listenable: NotesStore.instance,
           builder: (BuildContext ctx3, Widget? _) {
-            final List<Note> notes =
-                NotesStore.instance.forSection(book.id, idx);
+            final List<Note> notes = NotesStore.instance.forSection(
+              book.id,
+              idx,
+            );
             return ListView(
               controller: controller,
               padding: const EdgeInsets.fromLTRB(20, 14, 20, 26),
@@ -714,11 +723,7 @@ class _ReaderPageState extends State<ReaderPage> {
                           ),
                         ),
                         icon: const Icon(Icons.edit_note, size: 18),
-                        label: const Text(
-                          '文字笔记',
-                          maxLines: 1,
-                          softWrap: false,
-                        ),
+                        label: const Text('文字笔记', maxLines: 1, softWrap: false),
                         onPressed: () {
                           Navigator.of(ctx2).pop();
                           Navigator.of(context).push(
@@ -745,11 +750,7 @@ class _ReaderPageState extends State<ReaderPage> {
                           ),
                         ),
                         icon: const Icon(Icons.draw_outlined, size: 18),
-                        label: const Text(
-                          '手写笔记',
-                          maxLines: 1,
-                          softWrap: false,
-                        ),
+                        label: const Text('手写笔记', maxLines: 1, softWrap: false),
                         onPressed: () {
                           Navigator.of(ctx2).pop();
                           Navigator.of(context).push(
@@ -820,10 +821,8 @@ class _ReaderPageState extends State<ReaderPage> {
                     Navigator.of(ctx2).pop();
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
-                        builder: (_) => NotesPage(
-                          bookId: book.id,
-                          bookTitle: book.title,
-                        ),
+                        builder: (_) =>
+                            NotesPage(bookId: book.id, bookTitle: book.title),
                       ),
                     );
                   },
@@ -917,8 +916,10 @@ class _ReaderPageState extends State<ReaderPage> {
   /// 打开对应笔记详情。
   void _onTapWavyMark(int charIndex, Offset localPos, String tappedText) {
     // 1) 批注 / 划线：重新打开批注面板并展示对应原文
-    for (final TextMark m
-        in NotesStore.instance.marksForSection(widget.book.id, _index)) {
+    for (final TextMark m in NotesStore.instance.marksForSection(
+      widget.book.id,
+      _index,
+    )) {
       if (!m.isUnderline && !m.isComment) continue;
       final String q = m.quote.trim();
       if (q.isEmpty) continue;
@@ -929,17 +930,17 @@ class _ReaderPageState extends State<ReaderPage> {
       }
     }
     // 2) 笔记引用：打开笔记详情
-    for (final Note n
-        in NotesStore.instance.forSection(widget.book.id, _index)) {
+    for (final Note n in NotesStore.instance.forSection(
+      widget.book.id,
+      _index,
+    )) {
       if (n.isAnnotation) continue;
       final String q = n.quote.trim();
       if (q.isEmpty) continue;
       if (_quoteCovers(tappedText, q, charIndex)) {
         _clearSelection();
         Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => NoteDetailPage(note: n),
-          ),
+          MaterialPageRoute<void>(builder: (_) => NoteDetailPage(note: n)),
         );
         return;
       }
@@ -1011,16 +1012,8 @@ class _ReaderPageState extends State<ReaderPage> {
                           Icons.comment_outlined,
                           () => _onSelAnnotate(q),
                         ),
-                        _selMenuBtn(
-                          '笔记',
-                          Icons.edit_note,
-                          () => _onSelNote(q),
-                        ),
-                        _selMenuBtn(
-                          '整段',
-                          Icons.select_all,
-                          _onSelExpand,
-                        ),
+                        _selMenuBtn('笔记', Icons.edit_note, () => _onSelNote(q)),
+                        _selMenuBtn('整段', Icons.select_all, _onSelExpand),
                         _selMenuBtn(
                           '标红',
                           Icons.border_color_outlined,
@@ -1131,12 +1124,11 @@ class _ReaderPageState extends State<ReaderPage> {
     final String label = kind == TextMark.kindRed
         ? '已标红'
         : kind == TextMark.kindUnderline
-            ? '已划线'
-            : '已高亮';
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      duration: const Duration(seconds: 1),
-      content: Text(label),
-    ));
+        ? '已划线'
+        : '已高亮';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(duration: const Duration(seconds: 1), content: Text(label)),
+    );
   }
 
   /// 针对选中文字写想法批注（批注系统）。
@@ -1147,22 +1139,28 @@ class _ReaderPageState extends State<ReaderPage> {
     final String quote = rawQuote.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (quote.isEmpty) return;
     TextMark? existing;
-    for (final TextMark m
-        in NotesStore.instance.marksForSection(book.id, idx)) {
+    for (final TextMark m in NotesStore.instance.marksForSection(
+      book.id,
+      idx,
+    )) {
       if (m.quote.trim() == quote) {
         existing = m;
         break;
       }
     }
-    final TextEditingController ctrl =
-        TextEditingController(text: existing?.comment ?? '');
+    final TextEditingController ctrl = TextEditingController(
+      text: existing?.comment ?? '',
+    );
 
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: kPaper,
+      shape: kSheetShape,
       builder: (BuildContext ctx) {
         bool confirming = false;
+        bool expanded = false;
         Future<void> handleClose() async {
           if (confirming) return;
           final bool dirty = ctrl.text != (existing?.comment ?? '');
@@ -1192,141 +1190,159 @@ class _ReaderPageState extends State<ReaderPage> {
           if (discard == true && ctx.mounted) Navigator.of(ctx).pop();
         }
 
-        return PopScope<Object?>(
-          canPop: false,
-          onPopInvokedWithResult: (bool didPop, Object? result) {
-            if (didPop) return;
-            handleClose();
-          },
-          child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              20,
-              12,
-              20,
-              14 + MediaQuery.of(ctx).viewInsets.bottom,
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      const Text(
-                        '写批注',
-                        style: TextStyle(
-                          fontFamily: kSerifFamily,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          color: kInk,
+        return StatefulBuilder(
+          builder: (BuildContext ctx2, StateSetter setSheet) {
+            return PopScope<Object?>(
+              canPop: false,
+              onPopInvokedWithResult: (bool didPop, Object? result) {
+                if (didPop) return;
+                handleClose();
+              },
+              child: SheetFrame(
+                expand: expanded,
+                body: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        const Text(
+                          '写批注',
+                          style: TextStyle(
+                            fontFamily: kSerifFamily,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                            color: kInk,
+                          ),
                         ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        color: kInkSoft,
-                        onPressed: handleClose,
-                      ),
-                    ],
-                  ),
-                  Text(
-                    '《${book.title}》 · ${section.title}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, color: kInkSoft),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    width: double.infinity,
-                    constraints: const BoxConstraints(maxHeight: 110),
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                    decoration: BoxDecoration(
-                      color: kPaperDeep.withValues(alpha: 0.55),
-                      border: const Border(
-                        left: BorderSide(color: kCinnabar, width: 3),
-                      ),
-                    ),
-                    child: SingleChildScrollView(
-                      child: Text(
-                        '「$quote」',
-                        style: const TextStyle(
-                          fontFamily: kSerifFamily,
-                          fontSize: 13,
-                          height: 1.65,
+                        const Spacer(),
+                        IconButton(
+                          tooltip: expanded ? '退出全屏' : '全屏',
+                          icon: Icon(
+                            expanded ? Icons.fullscreen_exit : Icons.fullscreen,
+                            size: 20,
+                          ),
                           color: kInkSoft,
+                          onPressed: () => setSheet(() => expanded = !expanded),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          color: kInkSoft,
+                          onPressed: handleClose,
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '《${book.title}》 · ${section.title}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: kInkSoft),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      constraints: const BoxConstraints(maxHeight: 110),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                      decoration: BoxDecoration(
+                        color: kPaperDeep.withValues(alpha: 0.55),
+                        border: const Border(
+                          left: BorderSide(color: kCinnabar, width: 3),
+                        ),
+                      ),
+                      child: SingleChildScrollView(
+                        child: Text(
+                          '「$quote」',
+                          style: const TextStyle(
+                            fontFamily: kSerifFamily,
+                            fontSize: 13,
+                            height: 1.65,
+                            color: kInkSoft,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: ctrl,
-                    autofocus: true,
-                    maxLines: 5,
-                    style: const TextStyle(
-                      fontFamily: 'NoteHand',
-                      fontSize: 18,
-                      height: 1.6,
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: ctrl,
+                      autofocus: true,
+                      keyboardType: TextInputType.multiline,
+                      minLines: 5,
+                      maxLines: null,
+                      style: const TextStyle(
+                        fontFamily: 'NoteHand',
+                        fontSize: 18,
+                        height: 1.6,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: '写下你的批注、想法…',
+                        filled: true,
+                        fillColor: const Color(0xFFFBF6EA),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(color: kPaperDeep),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          borderSide: const BorderSide(color: kPaperDeep),
+                        ),
+                      ),
                     ),
-                    decoration: InputDecoration(
-                      hintText: '写下你的批注、想法…',
-                      filled: true,
-                      fillColor: const Color(0xFFFBF6EA),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: kPaperDeep),
+                    if (!expanded) ...<Widget>[
+                      const SizedBox(height: 8),
+                      InputAssistBar(controller: ctrl),
+                    ],
+                  ],
+                ),
+                footer: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (expanded) ...<Widget>[
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: InputAssistBar(controller: ctrl, floating: true),
                       ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(8),
-                        borderSide: const BorderSide(color: kPaperDeep),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  InputAssistBar(controller: ctrl),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: kJade,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      icon: const Icon(Icons.save_outlined, size: 18),
-                      label: const Text('保存批注'),
-                      onPressed: () async {
-                        final String text = ctrl.text.trim();
-                        if (text.isEmpty) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            const SnackBar(content: Text('请先写下批注内容')),
+                      const SizedBox(height: 10),
+                    ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: kJade,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        icon: const Icon(Icons.save_outlined, size: 18),
+                        label: const Text('保存批注'),
+                        onPressed: () async {
+                          final String text = ctrl.text.trim();
+                          if (text.isEmpty) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(content: Text('请先写下批注内容')),
+                            );
+                            return;
+                          }
+                          await NotesStore.instance.putAnnotation(
+                            bookId: book.id,
+                            bookTitle: book.title,
+                            sectionIndex: idx,
+                            sectionTitle: section.title,
+                            quote: quote,
+                            kind: TextMark.kindComment,
+                            comment: text,
                           );
-                          return;
-                        }
-                        await NotesStore.instance.putAnnotation(
-                          bookId: book.id,
-                          bookTitle: book.title,
-                          sectionIndex: idx,
-                          sectionTitle: section.title,
-                          quote: quote,
-                          kind: TextMark.kindComment,
-                          comment: text,
-                        );
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                      },
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                        },
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ),
-          ),
+            );
+          },
         );
       },
     );
   }
-
 
   Widget _bottomBar(ReaderPalette palette, String sectionTitle) {
     final int total = widget.book.sections.length;
@@ -1345,12 +1361,11 @@ class _ReaderPageState extends State<ReaderPage> {
                     tooltip: '上一卷',
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 40, minHeight: 40),
-                    icon: Icon(
-                      Icons.navigate_before,
-                      color: palette.soft,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
                     ),
+                    icon: Icon(Icons.navigate_before, color: palette.soft),
                     onPressed: _index > 0 ? () => _jumpTo(_index - 1) : null,
                   ),
                   Expanded(
@@ -1370,14 +1385,14 @@ class _ReaderPageState extends State<ReaderPage> {
                     tooltip: '下一卷',
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 40, minHeight: 40),
-                    icon: Icon(
-                      Icons.navigate_next,
-                      color: palette.soft,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
                     ),
-                    onPressed:
-                        _index < total - 1 ? () => _jumpTo(_index + 1) : null,
+                    icon: Icon(Icons.navigate_next, color: palette.soft),
+                    onPressed: _index < total - 1
+                        ? () => _jumpTo(_index + 1)
+                        : null,
                   ),
                   ListenableBuilder(
                     listenable: NotesStore.instance,
@@ -1412,9 +1427,15 @@ class _ReaderPageState extends State<ReaderPage> {
                     tooltip: '排版',
                     visualDensity: VisualDensity.compact,
                     padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints(minWidth: 40, minHeight: 40),
-                    icon: Icon(Icons.text_fields, size: 20, color: palette.soft),
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: 40,
+                    ),
+                    icon: Icon(
+                      Icons.text_fields,
+                      size: 20,
+                      color: palette.soft,
+                    ),
                     onPressed: () => _showSettings(palette),
                   ),
                 ],
@@ -1422,8 +1443,9 @@ class _ReaderPageState extends State<ReaderPage> {
               SliderTheme(
                 data: SliderThemeData(
                   trackHeight: 2,
-                  thumbShape:
-                      const RoundSliderThumbShape(enabledThumbRadius: 5),
+                  thumbShape: const RoundSliderThumbShape(
+                    enabledThumbRadius: 5,
+                  ),
                   overlayShape: SliderComponentShape.noOverlay,
                   activeTrackColor: kCinnabar.withValues(alpha: 0.6),
                   inactiveTrackColor: palette.soft.withValues(alpha: 0.25),
@@ -1470,8 +1492,9 @@ class _ReaderPageState extends State<ReaderPage> {
                         IconButton(
                           icon: Icon(Icons.text_decrease, color: palette.text),
                           onPressed: () {
-                            final double v =
-                                (_fontSize - 1).clamp(14, 30).toDouble();
+                            final double v = (_fontSize - 1)
+                                .clamp(14, 30)
+                                .toDouble();
                             UserStore.instance.setFontSize(v);
                             setState(() => _fontSize = v);
                             setSheetState(() {});
@@ -1494,8 +1517,9 @@ class _ReaderPageState extends State<ReaderPage> {
                         IconButton(
                           icon: Icon(Icons.text_increase, color: palette.text),
                           onPressed: () {
-                            final double v =
-                                (_fontSize + 1).clamp(14, 30).toDouble();
+                            final double v = (_fontSize + 1)
+                                .clamp(14, 30)
+                                .toDouble();
                             UserStore.instance.setFontSize(v);
                             setState(() => _fontSize = v);
                             setSheetState(() {});
@@ -1508,10 +1532,7 @@ class _ReaderPageState extends State<ReaderPage> {
                       children: <Widget>[
                         Text(
                           '逐字注音',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: palette.soft,
-                          ),
+                          style: TextStyle(fontSize: 13, color: palette.soft),
                         ),
                         const Spacer(),
                         Switch(
@@ -1532,8 +1553,9 @@ class _ReaderPageState extends State<ReaderPage> {
                     ),
                     const SizedBox(height: 10),
                     Row(
-                      children: List<Widget>.generate(readerPalettes.length,
-                          (int i) {
+                      children: List<Widget>.generate(readerPalettes.length, (
+                        int i,
+                      ) {
                         final ReaderPalette p = readerPalettes[i];
                         final bool selected = _themeIndex == i;
                         return Padding(

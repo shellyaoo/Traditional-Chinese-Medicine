@@ -54,8 +54,7 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    /// 返回本机语音识别能力，供 Flutter 侧选择内嵌识别、系统语音弹窗或输入法语音输入：
-    /// 华为/荣耀等机型避免内嵌 SpeechRecognizer 兼容问题，优先引导系统弹窗或键盘语音输入。
+    /// 返回本机语音识别能力，供 Flutter 侧检测内嵌识别服务与系统语音弹窗是否可用。
     private fun speechSupport(): Map<String, Any> {
         val maker = "${Build.MANUFACTURER} ${Build.BRAND}".lowercase(Locale.ROOT)
         val preferSystem = maker.contains("huawei") ||

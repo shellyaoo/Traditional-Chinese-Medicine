@@ -44,24 +44,55 @@ class _HomePageState extends State<HomePage> {
       context: context,
       builder: (BuildContext ctx) => AlertDialog(
         title: const Center(child: Text('关于 岐黄古籍')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Image.asset(
-              'assets/icon/app_icon.png',
-              width: 96,
-              height: 96,
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              '本应用收录中医药古籍原文 700 部，涵盖本草、方书、医经、伤寒金匮、'
-              '诊法、针灸经络、临证各科、医案医话与养生等门类。\n\n'
-              '全部内容为公有领域古籍原文，已按「卷 / 篇」整理切分，'
-              '离线阅读、不联网。\n\n'
-              '古籍内容仅供学习研究参考，不能替代执业医师的诊断与治疗。',
-              style: TextStyle(fontSize: 13, height: 1.7),
-            ),
-          ],
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Image.asset(
+                'assets/icon/app_icon.png',
+                width: 96,
+                height: 96,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                '本应用收录中医药古籍原文 700 部，涵盖本草、方书、医经、伤寒金匮、'
+                '诊法、针灸经络、临证各科、医案医话与养生等门类。\n\n'
+                '全部内容为公有领域古籍原文，已按「卷 / 篇」整理切分，'
+                '离线阅读、不联网。\n\n'
+                '古籍内容仅供学习研究参考，不能替代执业医师的诊断与治疗。',
+                style: TextStyle(fontSize: 13, height: 1.7),
+              ),
+              const SizedBox(height: 16),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '开源组件与出处',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: kInk,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: SelectableText(
+                  '· 离线语音识别：sherpa-onnx（Apache-2.0）\n'
+                  '  github.com/k2-fsa/sherpa-onnx\n'
+                  '· 中文语音模型：sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23\n'
+                  '  作者 csukuangfj\n'
+                  '  huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23\n'
+                  '· 系统语音识别：speech_to_text\n'
+                  '  github.com/csdcorp/speech_to_text\n'
+                  '· 录音：record\n'
+                  '  github.com/llfbandit/record\n'
+                  '· 图片识字：Google ML Kit',
+                  style: TextStyle(fontSize: 11.5, height: 1.55, color: kInkSoft),
+                ),
+              ),
+            ],
+          ),
         ),
         actions: <Widget>[
           TextButton(
